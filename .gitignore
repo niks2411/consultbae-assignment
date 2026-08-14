@@ -1,0 +1,14 @@
+venv/
+__pycache__/
+*.pyc
+.env
+.DS_Store
+
+# local database / generated files
+*.db
+*.sqlite
+*.sqlite3
+
+# uploaded audio
+uploads/
+audio_files/
