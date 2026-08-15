@@ -53,3 +53,25 @@ CREATE INDEX IF NOT EXISTS idx_people_city ON people(canonical_city);
 CREATE INDEX IF NOT EXISTS idx_source_records_person_id ON source_records(person_id);
 CREATE INDEX IF NOT EXISTS idx_source_records_source_name ON source_records(source_name);
 CREATE INDEX IF NOT EXISTS idx_conflicts_person_id ON person_conflicts(person_id);
+
+-- 4. Task 3 Audio Submissions Table
+CREATE TABLE IF NOT EXISTS audio_submissions (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    person_id VARCHAR(50) REFERENCES people(person_id) ON DELETE SET NULL,
+    submitted_name VARCHAR(255) NOT NULL,
+    submitted_phone VARCHAR(50) NOT NULL,
+    audio_url TEXT NOT NULL,
+    storage_path TEXT NOT NULL,
+    duration_seconds NUMERIC(8, 2) NOT NULL,
+    sample_rate_khz NUMERIC(8, 2) NOT NULL,
+    bitrate_kbps NUMERIC(8, 2),
+    loudness_lufs NUMERIC(6, 2) NOT NULL,
+    noise_quality_estimate VARCHAR(100),
+    original_filename VARCHAR(255),
+    mime_type VARCHAR(100),
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_audio_submissions_phone ON audio_submissions(submitted_phone);
+CREATE INDEX IF NOT EXISTS idx_audio_submissions_person_id ON audio_submissions(person_id);
+
