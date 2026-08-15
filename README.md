@@ -23,8 +23,7 @@ consultbae/
 │   ├── source3_cbnexus_contacts.csv
 │   └── cleaned/              # Cleaned output CSV files
 ├── database/                 # Database schema & setup
-│   ├── schema.sql            # PostgreSQL schema
-│   └── consultbae.db         # Local SQLite fallback database
+│   └── schema.sql            # PostgreSQL schema (people, source_records, person_conflicts, audio_submissions)
 ├── docs/                     # Reports & Documentation
 │   ├── DATA_QUALITY_REPORT.md # Task 4: Data Quality & Anomaly Report
 │   ├── DATA_QUALITY_RULES.md  # Data validation and cleaning rules
@@ -84,25 +83,24 @@ consultbae/
 
 ## Stuck Log (Engineering Challenges & Solutions)
 
-### Challenge 1: Planted Unquoted CSV Column Shift (Isha Chopra Row)
-- Problem: Line 20 in `source2_gig_workers.csv` had unquoted commas in the skills string (`"react, javascript, mysql"`), causing standard CSV readers to shift values into wrong columns (`email_id` contained skill strings, `worker_name` contained email).
-- What I Searched & Asked AI: Prompted AI on *"How to programmatically detect and repair unquoted CSV column shifts without manually editing source CSVs"*.
-- Suggestions Rejected: Rejected manually editing the raw CSV because ConsultBae tests automated pipeline handling. Rejected dropping the row because Isha Chopra is a valid record.
-- How I Fixed It: Built a validation check in `src/validation.py` checking if `email_id` failed email regex while `worker_name` contained an `@` symbol. When detected, the pipeline automatically shifts fields back into their intended columns.
+### Challenge 1: Database Accessibility for External n8n Workflows
+- Problem: I started out running PostgreSQL locally on my machine. But when building the n8n automation workflow, n8n needed a way to query candidate records directly. I considered setting up a local tunnel like ngrok, but that meant the entire workflow would break whenever my laptop was offline.
+- What I Researched: Searched options for connecting external n8n workflows to PostgreSQL without depending on local tunnels.
+- Rejected Options: Rejected keeping the database local with ngrok tunnels, as production automations shouldn't depend on a local machine staying open.
+- How I Fixed It: Moved the database to a hosted Supabase PostgreSQL instance. This allowed both the n8n automation and the Task 3 web app backend to query the same hosted PostgreSQL database reliably.
 
-### Challenge 2: PostgreSQL Connection String Parsing with Password Special Characters
-- Problem: Setting `DATABASE_URL` in `.env` with `@` characters in the password caused `psycopg2` connection errors (`socket @24@localhost failed`) because `@` is a standard URL delimiter.
-- What I Searched & Asked AI: Checked PostgreSQL URL specifications and asked AI *"Why does psycopg2 fail to parse DATABASE_URL when password contains @ symbol"*.
-- Suggestions Rejected: Rejected changing the database password or hardcoding credentials in Python files.
-- How I Fixed It: Identified that `@` acts as a URL delimiter, URL-encoded special characters as `%40` in `.env` (`Niks%40%4024`), and added a fallback to local SQLite (`database/consultbae.db`) when `DATABASE_URL` is empty.
+### Challenge 2: Planted CSV Column Shift (Isha Chopra Row)
+- Problem: Row 20 in `source2_gig_workers.csv` had unquoted commas inside the skills column (`"react, javascript, mysql"`). Standard CSV parsers split on those commas, shifting skills into the email column and pushing the actual email into the name column.
+- What I Researched: Searched how to programmatically detect and fix shifted CSV columns during ETL parsing.
+- Rejected Options: Rejected manually editing the raw CSV file, since the assignment specifically tests automated data cleanup. Also rejected dropping the row, since Isha Chopra is a valid record.
+- How I Fixed It: Wrote a detection rule in `src/validation.py` checking if the email column contained skill terms while the name column had an `@` symbol. When triggered, the code automatically realigns the displaced values into their correct columns.
 
-### Challenge 3: Extracting Loudness and Duration from Browser WebM Audio Recordings
-- Problem: Browser MediaRecorder outputs WebM audio files without fixed container duration headers, causing standard `ffprobe` commands to return `duration=N/A` and missing bitrate.
-- What I Searched & Asked AI: Searched FFmpeg docs for *"ffprobe webm audio duration N/A integrated loudness filter ebur128"*.
-- Suggestions Rejected: Rejected forcing users to upload WAV files only, as mobile gig workers rely on browser microphone recording.
-- How I Fixed It: Created an audio analyzer in `backend/audio/analyzer.py` using FFmpeg's `ebur128` (integrated loudness) filter and frame scanning to extract duration, sample rate, bitrate, and loudness (LUFS/dB).
+### Challenge 3: Browser WebM Audio Extraction & Removing Fake Metrics
+- Problem: Browser MediaRecorder can produce WebM files where some metadata, such as duration or bitrate, may not be directly available through a simple ffprobe query.
+- What I Researched: Researched FFmpeg filters (`ebur128` for loudness and full-file decoding passes for duration).
+- Rejected Options: Initially considered returning default values when FFmpeg couldn't parse a metric. I rejected this because reporting fabricated numbers as real measurements would compromise data accuracy.
+- How I Fixed It: Built a two-pass audio analyzer in `backend/audio/analyzer.py` using FFmpeg's `ebur128` loudness filter and frame parsing. If a metric genuinely can't be calculated, the analyzer returns `None` instead of fabricated numbers.
 
----
 
 ## How to Run Locally
 
@@ -110,7 +108,7 @@ consultbae/
 - Python 3.10+
 - FFmpeg installed and available on PATH (`ffmpeg`, `ffprobe`)
 - Node.js & npm (for React frontend)
-- PostgreSQL (or automatic fallback to local SQLite database)
+- PostgreSQL / Supabase database
 
 ### 2. Environment Setup
 ```powershell
@@ -118,8 +116,9 @@ consultbae/
 python -m venv venv
 .\venv\Scripts\activate
 
-# Install Python packages
+# Install Python packages (root ETL pipeline + backend Flask dependencies)
 pip install -r requirements.txt
+pip install -r backend\requirements.txt
 ```
 
 ### 3. Run Data Cleaning & Entity Resolution Pipeline

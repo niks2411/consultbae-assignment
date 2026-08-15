@@ -226,10 +226,6 @@
             {
               "fieldName": "verified",
               "order": "descending"
-            },
-            {
-              "fieldName": "match_percentage",
-              "order": "descending"
             }
           ]
         },
