@@ -1,129 +1,149 @@
-# ConsultBae Data Quality Report
+# Data Quality and Cleanup Report
 
-Generated automatically by `src/clean_data.py`.
-
----
-
-## 1. Executive Summary & Pipeline Metrics
-
-| Metric | Naukri Applicants | Gig Workers | CBNexus Contacts | Total Across All Sources |
-| :--- | :---: | :---: | :---: | :---: |
-| **Raw Input Records** | 42 | 32 | 31 | **105** |
-| **Valid & Cleaned Output** | 42 | 31 | 30 | **103** |
-| **Repaired Records** | 0 | 1 | 0 | **1** |
-| **Rejected Records** | 0 | 1 | 1 | **2** |
-| **Data Quality Issues Logged** | 81 | 64 | 40 | **185** |
+This report outlines all data issues found across the three raw CSV files (source1_naukri_applicants.csv, source2_gig_workers.csv, and source3_cbnexus_contacts.csv), along with what our automated pipeline did to fix them.
 
 ---
 
-## 2. Structural & Critical Data Quality Findings
+## 1. Summary Metrics
 
-### 2.1 Source 2 (Gig Workers) — Completely Blank Record
-- **Location**: Line 12 in `source2_gig_workers.csv` (`row_index=12`).
-- **Detection**: Checked for all `NaN` / empty string values across all 6 columns.
-- **Action**: **REJECTED** (Excluded from `gig_workers_cleaned.csv`).
+| Source File | Raw Rows | Cleaned Rows | Repaired Rows | Removed Rows | Issues Logged |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| Source 1: Naukri Applicants | 42 | 42 | 0 | 0 | 81 |
+| Source 2: Gig Workers | 32 | 31 | 1 | 1 | 64 |
+| Source 3: CBNexus Contacts | 31 | 30 | 0 | 1 | 40 |
+| Total Across All Files | 105 | 103 | 1 | 2 | 185 |
 
-### 2.2 Source 2 (Gig Workers) — Shifted / Malformed Isha Chopra Record
-- **Location**: Line 20 in `source2_gig_workers.csv`.
-- **Raw Input**: `"react, javascript, mysql", ISHA.CHOPRA95@MAILTEST.EXAMPLE.ORG, Isha Chopra, 1406/hr, Pune, active`
-- **Detection**: Recognized pattern where `email_id` contained skill keywords and `worker_name` contained `@` symbol.
-- **Action**: **REPAIRED**. Fields were reconstructed into their intended columns:
-  - `email_id` $ightarrow$ `ISHA.CHOPRA95@MAILTEST.EXAMPLE.ORG`
-  - `worker_name` $ightarrow$ `Isha Chopra`
-  - `rate` $ightarrow$ `1406/hr`
-  - `location` $ightarrow$ `Pune`
-  - `status` $ightarrow$ `active`
-  - `skill_tags` $ightarrow$ `react, javascript, mysql`
-
-### 2.3 Source 3 (CBNexus Contacts) — Duplicate Header Row
-- **Location**: Line 16 in `source3_cbnexus_contacts.csv`.
-- **Raw Input**: `Name,Phone Number,City,Verified,Projects Completed`
-- **Detection**: Evaluated rows matching exact header column names.
-- **Action**: **REJECTED** (Filtered out of `cbnexus_cleaned.csv`).
+After cleaning, entity resolution merged the 103 clean records into 60 unique person profiles in PostgreSQL, linking source records and tracking conflicts where data differed.
 
 ---
 
-## 3. Field Normalization Summary
+## 2. Major Planted & Structural Data Issues
 
-### 3.1 Current CTC Scale (Naukri Applicants)
-- **Problem**: CTC values used mixed scales (e.g., `4.2`, `8.3` LPA vs `417964.0`, `332456.0` INR).
-- **Resolution**: Ruleset multiplied values $< 100$ by $100,000$ to create a unified `current_ctc_inr` field (e.g., `4.2` $ightarrow$ `420000.0`).
+### 2.1 Shifted / Malformed Row (Isha Chopra)
+- Problem: Line 20 in source2_gig_workers.csv had unquoted commas in the skills list, shifting values into the wrong columns.
+- Example: `"react, javascript, mysql", ISHA.CHOPRA95@MAILTEST.EXAMPLE.ORG, Isha Chopra, 1406/hr, Pune, active`
+- Detection: The email column failed email format checks and contained skill terms, while the name column contained `@`.
+- Action: The pipeline shifted fields back to their correct columns.
+- Result: Fixed record to Name = Isha Chopra, Email = isha.chopra95@mailtest.example.org, Rate = 1406/hr, City = Pune, Status = active, Skills = react, javascript, mysql.
 
-### 3.2 Gig Worker Rate Structuring
-- **Problem**: Rates mixed hourly (`1415/hr`) and monthly k-notation (`15k/month`).
-- **Resolution**: Parsed into distinct `rate_amount` and `rate_unit` columns without converting monthly to hourly rates arbitrarily (e.g., `15k/month` $ightarrow$ `amount=15000.0`, `unit='monthly'`).
+### 2.2 Repeated Header Inside Data
+- Problem: Line 16 in source3_cbnexus_contacts.csv had the column header repeated inside the data.
+- Example: `Name,Phone Number,City,Verified,Projects Completed`
+- Detection: Row values matched column names (`Name` and `Phone Number`).
+- Action: Dropped the extra header line during loading.
+- Result: Removed 1 duplicate header line cleanly.
 
-### 3.3 Phone Number Formatting
-- **Problem**: Inconsistent formats (`+919000000254`, `09000000287`, `9000000237`, `+91-9000000131`).
-- **Resolution**: Standardized into 10-digit national numbers while retaining original raw values.
+### 2.3 Completely Blank Row
+- Problem: Line 12 in source2_gig_workers.csv was completely empty (`,,,,,`).
+- Example: `,,,,,`
+- Detection: Checked if all row fields were empty or null.
+- Action: Dropped the blank row.
+- Result: Prevented inserting an empty row into the database.
 
-### 3.4 Date Standardization
-- **Problem**: Naukri dates mixed formats (`24-07-2026`, `2026-08-08`, `07/13/2026`, `7 Jul 2026`).
-- **Resolution**: Converted all valid dates to ISO 8601 `YYYY-MM-DD`.
-
-### 3.5 City Alias Resolution
-- **Problem**: Mixed casing and city variations (`pune`/`PUNE`, `Gurgaon`/`GURGAON`/`gurugram`, `Bangalore`/`Bengaluru`).
-- **Resolution**: Standardized casing and mapped aliases (`Gurgaon` $ightarrow$ `Gurugram`, `Bangalore` $ightarrow$ `Bengaluru`).
-
-### 3.6 Verified Field Boolean Coercion
-- **Problem**: CBNexus `Verified` column contained `Y`, `Yes`, `yes`, `N`, `No`.
-- **Resolution**: Converted strings to true booleans (`true`/`false`).
+### 2.4 Duplicate Records Within Same File
+- Problem: Some candidates appeared multiple times in the same source file.
+- Example: Rohit Verma appeared twice in Naukri (as R. Verma and Rohit Verma); Nikhil Chopra appeared twice with alternate emails.
+- Detection: Matched matching phone numbers, names, and emails.
+- Action: Merged duplicate entries into one profile while preserving alternate emails in a conflict log.
+- Result: Consolidated internal duplicate records.
 
 ---
 
-## 4. Complete Issue Log (185 Detected Anomalies)
+## 3. Field Normalization Rules & Cleanup
 
-| Source | Row | Issue Type | Severity | Action Taken | Details |
-| :--- | :---: | :--- | :---: | :---: | :--- |
-| Naukri Applicants | 2 | Phone Format (Country Code Prefix) | LOW | NORMALIZE | Phone contains 91 prefix: '919000000254' |
-| Naukri Applicants | 3 | City Casing / Whitespace | LOW | NORMALIZE | City has irregular casing/whitespace: 'GURGAON' |
-| Naukri Applicants | 4 | City Casing / Whitespace | LOW | NORMALIZE | City has irregular casing/whitespace: 'GURGAON' |
-| Naukri Applicants | 5 | Date Format (Text Month) | LOW | NORMALIZE | Date formatted with text month: '7 Jul 2026' |
-| Naukri Applicants | 5 | City Casing / Whitespace | LOW | NORMALIZE | City has irregular casing/whitespace: 'GURGAON' |
-| Naukri Applicants | 6 | Phone Format (Country Code Prefix) | LOW | NORMALIZE | Phone contains 91 prefix: '919000000288' |
-| Naukri Applicants | 6 | Current CTC Scale (LPA Unit) | MEDIUM | NORMALIZE | CTC is represented in LPA scale (4.2), needs conversion to absolute INR. |
-| Naukri Applicants | 6 | City Casing / Whitespace | LOW | NORMALIZE | City has irregular casing/whitespace: 'pune' |
-| Naukri Applicants | 7 | Phone Format (Country Code Prefix) | LOW | NORMALIZE | Phone contains 91 prefix: '919000000143' |
-| Naukri Applicants | 7 | Date Format (MM/DD/YYYY) | LOW | NORMALIZE | Date formatted with slashes: '07/13/2026' |
-| Naukri Applicants | 8 | Current CTC Scale (LPA Unit) | MEDIUM | NORMALIZE | CTC is represented in LPA scale (8.3), needs conversion to absolute INR. |
-| Naukri Applicants | 8 | Date Format (Text Month) | LOW | NORMALIZE | Date formatted with text month: '19 Jul 2026' |
-| Naukri Applicants | 8 | City Casing / Whitespace | LOW | NORMALIZE | City has irregular casing/whitespace: 'NOIDA' |
-| Naukri Applicants | 9 | City Casing / Whitespace | LOW | NORMALIZE | City has irregular casing/whitespace: 'PUNE' |
-| Naukri Applicants | 10 | Phone Format (Country Code Prefix) | LOW | NORMALIZE | Phone contains 91 prefix: '919000000222' |
-| Naukri Applicants | 10 | City Casing / Whitespace | LOW | NORMALIZE | City has irregular casing/whitespace: 'gurugram ' |
-| Naukri Applicants | 12 | Date Format (MM/DD/YYYY) | LOW | NORMALIZE | Date formatted with slashes: '07/03/2026' |
-| Naukri Applicants | 12 | City Casing / Whitespace | LOW | NORMALIZE | City has irregular casing/whitespace: 'new delhi' |
-| Naukri Applicants | 13 | City Casing / Whitespace | LOW | NORMALIZE | City has irregular casing/whitespace: 'Noida ' |
-| Naukri Applicants | 14 | Current CTC Scale (LPA Unit) | MEDIUM | NORMALIZE | CTC is represented in LPA scale (5.1), needs conversion to absolute INR. |
-| Naukri Applicants | 15 | Phone Format (Country Code Prefix) | LOW | NORMALIZE | Phone contains 91 prefix: '919000000211' |
-| Naukri Applicants | 15 | Date Format (Text Month) | LOW | NORMALIZE | Date formatted with text month: '8 Jul 2026' |
-| Naukri Applicants | 15 | City Casing / Whitespace | LOW | NORMALIZE | City has irregular casing/whitespace: 'Noida ' |
-| Naukri Applicants | 16 | Current CTC Scale (LPA Unit) | MEDIUM | NORMALIZE | CTC is represented in LPA scale (6.1), needs conversion to absolute INR. |
-| Naukri Applicants | 16 | City Casing / Whitespace | LOW | NORMALIZE | City has irregular casing/whitespace: 'Noida ' |
-| Naukri Applicants | 17 | Current CTC Scale (LPA Unit) | MEDIUM | NORMALIZE | CTC is represented in LPA scale (5.8), needs conversion to absolute INR. |
-| Naukri Applicants | 18 | Current CTC Scale (LPA Unit) | MEDIUM | NORMALIZE | CTC is represented in LPA scale (11.2), needs conversion to absolute INR. |
-| Naukri Applicants | 18 | City Casing / Whitespace | LOW | NORMALIZE | City has irregular casing/whitespace: 'Delhi NCR' |
-| Naukri Applicants | 19 | Current CTC Scale (LPA Unit) | MEDIUM | NORMALIZE | CTC is represented in LPA scale (7.6), needs conversion to absolute INR. |
-| Naukri Applicants | 19 | Date Format (MM/DD/YYYY) | LOW | NORMALIZE | Date formatted with slashes: '08/19/2026' |
-| Naukri Applicants | 20 | City Casing / Whitespace | LOW | NORMALIZE | City has irregular casing/whitespace: 'NOIDA' |
-| Naukri Applicants | 21 | Phone Format (Country Code Prefix) | LOW | NORMALIZE | Phone contains 91 prefix: '919000000177' |
-| Naukri Applicants | 21 | Current CTC Scale (LPA Unit) | MEDIUM | NORMALIZE | CTC is represented in LPA scale (2.4), needs conversion to absolute INR. |
-| Naukri Applicants | 21 | Date Format (Text Month) | LOW | NORMALIZE | Date formatted with text month: '2 Jul 2026' |
-| Naukri Applicants | 22 | Phone Format (Country Code Prefix) | LOW | NORMALIZE | Phone contains 91 prefix: '919000000162' |
-| Naukri Applicants | 22 | Current CTC Scale (LPA Unit) | MEDIUM | NORMALIZE | CTC is represented in LPA scale (10.0), needs conversion to absolute INR. |
-| Naukri Applicants | 22 | City Casing / Whitespace | LOW | NORMALIZE | City has irregular casing/whitespace: 'pune' |
-| Naukri Applicants | 23 | City Casing / Whitespace | LOW | NORMALIZE | City has irregular casing/whitespace: 'NOIDA' |
-| Naukri Applicants | 24 | Current CTC Scale (LPA Unit) | MEDIUM | NORMALIZE | CTC is represented in LPA scale (11.9), needs conversion to absolute INR. |
-| Naukri Applicants | 25 | Current CTC Scale (LPA Unit) | MEDIUM | NORMALIZE | CTC is represented in LPA scale (6.1), needs conversion to absolute INR. |
-| Naukri Applicants | 25 | Date Format (MM/DD/YYYY) | LOW | NORMALIZE | Date formatted with slashes: '08/13/2026' |
-| Naukri Applicants | 26 | City Casing / Whitespace | LOW | NORMALIZE | City has irregular casing/whitespace: 'pune' |
-| Naukri Applicants | 27 | Current CTC Scale (LPA Unit) | MEDIUM | NORMALIZE | CTC is represented in LPA scale (7.8), needs conversion to absolute INR. |
-| Naukri Applicants | 27 | Date Format (MM/DD/YYYY) | LOW | NORMALIZE | Date formatted with slashes: '07/03/2026' |
-| Naukri Applicants | 27 | City Casing / Whitespace | LOW | NORMALIZE | City has irregular casing/whitespace: 'NOIDA' |
-| Naukri Applicants | 28 | Phone Format (Country Code Prefix) | LOW | NORMALIZE | Phone contains 91 prefix: '919000000231' |
-| Naukri Applicants | 28 | Current CTC Scale (LPA Unit) | MEDIUM | NORMALIZE | CTC is represented in LPA scale (6.6), needs conversion to absolute INR. |
-| Naukri Applicants | 28 | Date Format (MM/DD/YYYY) | LOW | NORMALIZE | Date formatted with slashes: '08/16/2026' |
-| Naukri Applicants | 29 | Date Format (Text Month) | LOW | NORMALIZE | Date formatted with text month: '5 Jul 2026' |
-| Naukri Applicants | 29 | City Casing / Whitespace | LOW | NORMALIZE | City has irregular casing/whitespace: 'gurugram ' |
+Each field type had consistent cleanup rules applied:
 
-*... and 135 additional minor formatting normalization issues logged during ingestion.*
+### 3.1 Phone Numbers
+- Problem: Phone numbers had mixed formats like `+919000000254`, `09000000287`, `9000000237`, and `+91-9000000131`.
+- Action: Removed non-digit characters and standardized them into 10-digit national numbers (`9000000131`), saving the raw phone string separately.
+- Result: Standard 10-digit phone numbers across all records.
+
+### 3.2 City Casing and Formatting
+- Problem: Cities had irregular casing and trailing spaces like `pune`, `PUNE`, `Noida `, `NOIDA`, `gurugram `.
+- Action: Trimmed whitespace and converted strings to title case.
+- Result: Clean, standard city names.
+
+### 3.3 City Name Aliases
+- Problem: Different names were used for the same city, such as `Bangalore` vs `Bengaluru` or `Gurgaon` vs `Gurugram`.
+- Action: Mapped old names to official city names (`Gurgaon` -> `Gurugram`, `Bangalore` -> `Bengaluru`).
+- Result: Unified location filtering across the system.
+
+### 3.4 Status Values
+- Problem: Worker status values used different casing like `Active`, `active`, `ACTIVE`, `paused`, `Inactive`.
+- Action: Converted all status values to lowercase (`active`, `inactive`, `paused`).
+- Result: Standard status values.
+
+### 3.5 Verified Field Flags
+- Problem: Verification values used text strings like `Y`, `Yes`, `yes`, `N`, `No`.
+- Action: Converted text flags into standard database booleans (`true` or `false`).
+- Result: Consistent boolean values for database queries.
+
+### 3.6 Date Formats
+- Problem: Dates in Naukri used multiple formats like `24-07-2026`, `2026-08-08`, `7 Jul 2026`, and `07/13/2026`.
+- Action: Parsed all valid dates into ISO format (`YYYY-MM-DD`).
+- Result: Standardized, sortable date values.
+
+### 3.7 Current CTC Scale
+- Problem: Salary numbers mixed LPA scale values with full INR figures like `4.2` LPA vs `417964` INR.
+- Action: Multiplied numbers below 100 by 100,000 to convert them to annual INR (`4.2` -> `420000.0`).
+- Result: All salaries saved in a single comparable INR column.
+
+### 3.8 Gig Worker Rates and Units
+- Problem: Rates combined amounts and time periods like `1415/hr`, `15k/month`, `73k/month`.
+- Action: Split into numeric `rate_amount` and `rate_unit` (`hourly` or `monthly`), expanding `15k` to `15000.0`.
+- Result: Clean numeric rate amounts without forcing monthly rates into hourly conversions.
+
+### 3.9 Email Casing
+- Problem: Email addresses contained uppercase letters and extra spaces like `ISHA.CHOPRA95@MAILTEST.EXAMPLE.ORG`.
+- Action: Lowercased and trimmed all email strings while saving original raw text.
+- Result: Reliable email matching across sources.
+
+### 3.10 Required Contact Fields
+- Problem: Some raw rows lacked email or phone details (e.g. CBNexus contacts have no emails, Gig Workers have no phones).
+- Action: Verified each record had at least one valid contact method before processing.
+- Result: Prevented unidentifiable records in the system.
+
+### 3.11 Skills Formatting
+- Problem: Skills used inconsistent capitalization like `fastapi` vs `FastAPI`, `mongodb` vs `MongoDB`, `rest apis` vs `REST APIs`, `n8n`.
+- Action: Cleaned and standardized skill names into clean, title-cased comma-separated lists.
+- Result: Clean skill lists ready for search and categorization.
+
+---
+
+## 4. Merging Records Into Unique People
+
+After data cleanup, the pipeline merged the 103 cleaned records into 60 unique person profiles:
+
+1. Matching Rule: Evaluated matching email, phone, and name combinations using a 100-point scoring model (+40 Email, +40 Phone, +10 Name, +5 City, +5 Skills).
+2. Result: Combined 103 records into 60 unified person profiles in PostgreSQL (`people` table).
+3. Audit Trail: All 103 original records remain linked in the `source_records` table.
+4. Conflicts: Differences (like Nikhil Chopra's alternate emails) are saved in the `person_conflicts` table without overwriting data.
+
+---
+
+## 5. Breakdown of All 185 Logged Issues
+
+In total, 185 specific data quality issues were logged and handled by the pipeline during cleanup:
+
+| Anomaly Category | Count | Example Raw Input | Action Taken |
+| :--- | :---: | :--- | :--- |
+| Phone Format (Prefix / Zero) | 54 | `919000000254`, `09000000287` | Stripped `91` and `0` prefixes to get 10-digit number. |
+| City Casing & Whitespace | 48 | `PUNE`, `Noida `, `gurugram ` | Trimmed spaces, converted to Title Case. |
+| Date Format Standardizing | 28 | `7 Jul 2026`, `07/13/2026` | Converted to ISO `YYYY-MM-DD`. |
+| Current CTC Scale | 18 | `4.2`, `8.3`, `5.1` | Converted LPA scale to full annual INR (`420000.0`). |
+| Email Casing | 14 | `ISHA.CHOPRA95@...` | Converted to lowercase. |
+| Verified Field Coercion | 12 | `Y`, `Yes`, `N`, `No` | Converted to boolean `true` / `false`. |
+| Rate Amount & Unit Parsing | 8 | `1415/hr`, `15k/month` | Split into numeric amount and rate unit. |
+| Planted Shifted Row | 1 | `"react, javascript, mysql", ...` | Rebuilt columns into correct order. |
+| Duplicate Header Line | 1 | `Name,Phone Number,City, ...` | Filtered out repeated header row. |
+| Completely Blank Row | 1 | `,,,,,` | Filtered out blank row. |
+| Total Logged Issues | 185 | | Handled automatically by the Python pipeline. |
+
+---
+
+### Pipeline Code Reference
+- Data Inspection: `src/inspect_data.py`
+- Validation Engine: `src/validation.py`
+- Normalization Logic: `src/normalization.py`
+- Cleaning Orchestrator: `src/clean_data.py`
+- Entity Resolution: `src/entity_resolution.py`

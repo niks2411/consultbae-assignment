@@ -1,0 +1,449 @@
+{
+  "name": "ConsultBae Candidate Search & Shortlisting",
+  "nodes": [
+    {
+      "parameters": {
+        "formTitle": "Candidate Search",
+        "formDescription": "Search shortlisted candidates by city and required skills.",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "City",
+              "fieldName": "City",
+              "placeholder": "e.g. Bengaluru",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Required Skills",
+              "fieldName": "Required Skills",
+              "placeholder": "e.g. Python, SQL, n8n",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Minimum Match Percentage",
+              "fieldType": "number",
+              "fieldName": "Minimum Match Percentage",
+              "placeholder": "50",
+              "defaultValue": "50"
+            }
+          ]
+        },
+        "responseMode": "lastNode",
+        "options": {
+          "buttonLabel": "Search Candidates",
+          "path": "consultbae-candidate-search"
+        }
+      },
+      "id": "0d90150e-084b-44ea-91da-f4e3cd87a4c2",
+      "name": "n8n Form Trigger",
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.6,
+      "position": [
+        0,
+        96
+      ],
+      "webhookId": "7f1d64ec-1d9a-42cc-aa48-71da07ecb41e"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "city",
+              "name": "city",
+              "type": "string",
+              "value": "={{ ($json['City'] || '').trim().toLowerCase() }}"
+            },
+            {
+              "id": "requiredSkills",
+              "name": "requiredSkills",
+              "type": "array",
+              "value": "={{ [...new Set(($json['Required Skills'] || '').split(',').map(s => s.trim().toLowerCase()).filter(s => s.length > 0))] }}"
+            },
+            {
+              "id": "minMatch",
+              "name": "minMatch",
+              "type": "number",
+              "value": "={{ Number($json['Minimum Match Percentage']) >= 0 ? Number($json['Minimum Match Percentage']) : 50 }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "5971d0e4-e060-40e6-80c6-10a4462cc1fc",
+      "name": "Normalize Search Input",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        224,
+        96
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "city-not-empty",
+              "leftValue": "={{ $json.city }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty"
+              }
+            },
+            {
+              "id": "has-skills",
+              "leftValue": "={{ $json.requiredSkills.length }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b5f9783d-bc56-4faa-b81e-9e48e6df8fab",
+      "name": "Validate Search Criteria",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        448,
+        96
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n    person_id,\n    canonical_name,\n    primary_email,\n    primary_phone,\n    canonical_city,\n    skills,\n    status,\n    verified\nFROM people\nWHERE LOWER(TRIM(canonical_city)) = LOWER(TRIM($1));",
+        "options": {
+          "queryReplacement": "={{ $json.city }}"
+        }
+      },
+      "id": "7129f9d3-0429-4874-ad0b-31b5046d476e",
+      "name": "PostgreSQL - Fetch Candidates",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        672,
+        0
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "BtvKuF9OHcLTE6Ba",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const required = ($('Normalize Search Input').first().json.requiredSkills) || [];\n\nreturn $input.all().map(item => {\n  const c = item.json;\n  let raw = c.skills;\n  let list = [];\n  if (Array.isArray(raw)) {\n    list = raw;\n  } else if (typeof raw === 'string') {\n    const s = raw.trim();\n    if (s.startsWith('[')) {\n      try { list = JSON.parse(s); } catch (e) { list = s.split(/[,;]/); }\n    } else {\n      list = s.split(/[,;]/);\n    }\n  }\n  const candidateSkills = list\n    .map(x => String(x).trim().toLowerCase())\n    .filter(x => x.length > 0);\n  const candidateSet = new Set(candidateSkills);\n  const matchedSkills = required.filter(r => candidateSet.has(r));\n  const missingSkills = required.filter(r => !candidateSet.has(r));\n  return {\n    json: {\n      ...c,\n      requestedSkills: required,\n      candidateSkills,\n      matchedSkills,\n      missingSkills,\n      matchedCount: matchedSkills.length,\n      requiredCount: required.length,\n    },\n  };\n});"
+      },
+      "id": "306ddaa7-29db-457a-bf1b-7dcdf1e80f61",
+      "name": "Skill Matching",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        896,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "match_percentage",
+              "name": "match_percentage",
+              "type": "number",
+              "value": "={{ $json.requiredCount > 0 ? Math.round(($json.matchedCount / $json.requiredCount) * 10000) / 100 : 0 }}"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "b27612a9-ca4c-44c3-8689-11a710dd4ddc",
+      "name": "Calculate Match Score",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        1120,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "meets-min",
+              "leftValue": "={{ $json.match_percentage }}",
+              "rightValue": "={{ $(\"Normalize Search Input\").first().json.minMatch }}",
+              "operator": {
+                "type": "number",
+                "operation": "gte"
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "a5fbdaf4-6c4f-4c40-a3ca-aab7cab1e31f",
+      "name": "Filter Qualified Candidates",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "position": [
+        1344,
+        0
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "sortFieldsUi": {
+          "sortField": [
+            {
+              "fieldName": "match_percentage",
+              "order": "descending"
+            },
+            {
+              "fieldName": "verified",
+              "order": "descending"
+            },
+            {
+              "fieldName": "match_percentage",
+              "order": "descending"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "fed298ab-0268-410a-b643-23fedb4c3bd9",
+      "name": "Sort / Rank Candidates",
+      "type": "n8n-nodes-base.sort",
+      "typeVersion": 1,
+      "position": [
+        1568,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Drop the empty placeholder item that appears when no candidate qualifies\nconst rows = $input.all()\n  .map(i => i.json)\n  .filter(j => j && j.match_percentage !== undefined && j.canonical_name !== undefined);\n\nif (rows.length === 0) {\n  return [{ json: {\n    shortlistText: 'No candidates found matching the selected requirements.',\n    totalQualified: 0,\n  } }];\n}\n\nconst lines = [];\nlines.push('Candidate Shortlist');\nlines.push('Total qualified candidates: ' + rows.length);\nlines.push('');\n\nrows.forEach((r, idx) => {\n  const rank = idx + 1;\n  const pct = Math.round(r.match_percentage);\n  const matched = (r.matchedSkills && r.matchedSkills.length) ? r.matchedSkills.join(', ') : 'None';\n  const missing = (r.missingSkills && r.missingSkills.length) ? r.missingSkills.join(', ') : 'None';\n  const skills = (r.candidateSkills && r.candidateSkills.length) ? r.candidateSkills.join(', ') : 'None';\n  lines.push(rank + '. ' + r.canonical_name + ' — ' + pct + '% Match');\n  lines.push('Person ID: ' + r.person_id);\n  lines.push('City: ' + (r.canonical_city || ''));\n  lines.push('Email: ' + (r.primary_email || ''));\n  lines.push('Phone: ' + (r.primary_phone || ''));\n  lines.push('Candidate Skills: ' + skills);\n  lines.push('Matched: ' + matched);\n  lines.push('Missing: ' + missing);\n  lines.push('');\n});\n\nreturn [{ json: {\n  shortlistText: lines.join('\\n'),\n  totalQualified: rows.length,\n} }];"
+      },
+      "id": "ad7c3111-d8b1-4d3a-9e73-e6074f021833",
+      "name": "Prepare Candidate Shortlist",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1792,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "completion",
+        "respondWith": "showText",
+        "responseText": "={{ '<pre style=\"text-align:left;white-space:pre-wrap\">' + $json.shortlistText + '</pre>' }}"
+      },
+      "id": "e3f78d90-c7a3-4f13-8245-bfc1f5006b60",
+      "name": "Respond to Form",
+      "type": "n8n-nodes-base.form",
+      "typeVersion": 2.5,
+      "position": [
+        2240,
+        -16
+      ],
+      "webhookId": "ee7e8ceb-dd7e-430a-b113-e643ba16854e"
+    },
+    {
+      "parameters": {
+        "operation": "completion",
+        "respondWith": "showText",
+        "responseText": "Please provide a city and at least one required skill."
+      },
+      "id": "c6432d79-3240-49dc-a1d3-ec113543a707",
+      "name": "Invalid Input Response",
+      "type": "n8n-nodes-base.form",
+      "typeVersion": 2.5,
+      "position": [
+        672,
+        192
+      ],
+      "webhookId": "75c154e1-fdf1-4cc6-8db9-362facd3fc96"
+    },
+    {
+      "parameters": {
+        "sendTo": "nikhilmendiratta2003@gmail.com",
+        "subject": "ConsultBae - Candidate Shortlist",
+        "message": "=<h2>Candidate Shortlist</h2>  <p>Please find below the shortlisted candidates based on the submitted search criteria.</p>  <p><strong>Total Qualified Candidates:</strong> {{ $json.totalQualified }}</p>  <hr>  <pre style=\"font-family: Arial, sans-serif; white-space: pre-wrap;\">{{ $json.shortlistText }}</pre>  <hr>  <p><small>This shortlist was generated automatically by the ConsultBae Candidate Search workflow.</small></p>",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        2016,
+        0
+      ],
+      "id": "74f84ae8-56b7-4636-93db-32c655d16fa6",
+      "name": "Send a message",
+      "webhookId": "0809f0c0-9da7-4e81-ba87-803f13a87623",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "f8c7qFS8773mMSck",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "n8n Form Trigger": {
+      "main": [
+        [
+          {
+            "node": "Normalize Search Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Search Input": {
+      "main": [
+        [
+          {
+            "node": "Validate Search Criteria",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Search Criteria": {
+      "main": [
+        [
+          {
+            "node": "PostgreSQL - Fetch Candidates",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Invalid Input Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PostgreSQL - Fetch Candidates": {
+      "main": [
+        [
+          {
+            "node": "Skill Matching",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Skill Matching": {
+      "main": [
+        [
+          {
+            "node": "Calculate Match Score",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calculate Match Score": {
+      "main": [
+        [
+          {
+            "node": "Filter Qualified Candidates",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Qualified Candidates": {
+      "main": [
+        [
+          {
+            "node": "Sort / Rank Candidates",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sort / Rank Candidates": {
+      "main": [
+        [
+          {
+            "node": "Prepare Candidate Shortlist",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Candidate Shortlist": {
+      "main": [
+        [
+          {
+            "node": "Send a message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send a message": {
+      "main": [
+        [
+          {
+            "node": "Respond to Form",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "df9bfe04-1ae5-425a-9778-43d0a478da17",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "d14d6e0bad8bd92f123409a1b79e2d700212720e3968aaf267b9965215cdcddc"
+  },
+  "nodeGroups": [],
+  "id": "uY3ixoLpkTaIU9yP",
+  "tags": []
+}

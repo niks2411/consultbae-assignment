@@ -1,100 +1,100 @@
-# ConsultBae Entity Resolution & Identity Matching Specification
+# Entity Resolution and Matching Specification
 
-This document specifies the official entity-resolution framework, confidence scoring model, hard matching rules, decision matrix, conflict flagging mechanisms, and architecture for unifying records across Naukri Applicants, Gig Workers, and CBNexus Contacts into single consolidated Person profiles.
+This document specifies the entity-resolution framework, scoring model, matching rules, decision matrix, conflict handling, and system architecture for unifying records across Naukri Applicants, Gig Workers, and CBNexus Contacts into single consolidated Person profiles.
 
 ---
 
-## 1. Core Philosophy & Principles
+## 1. Core Principles
 
-1. **Equal Weight for Primary Identifiers**: Normalized Email (+40) and Normalized Phone (+40) carry equal weight as primary deterministic identity signals.
-2. **Supporting Attributes Cannot Establish Identity Alone**: Name (+10), City (+5), and Skills (+5) provide supporting evidence but can never trigger an automatic merge without at least one primary identifier matching.
-3. **Deterministic + Rule-Based Hybrid**: A 100-point confidence score is evaluated alongside strict deterministic decision rules to prevent erroneous fuzzy merges (e.g. two distinct individuals sharing the name "Arjun Mehta").
-4. **Preserve Conflicts, Never Overwrite**: When two records merge based on high confidence but contain conflicting secondary attributes (such as alternate emails or phones), both values are preserved in structured array fields (`alternate_emails`, `alternate_phones`, `conflict_flags`).
+1. Equal Weight for Primary Identifiers: Email (+40) and Phone (+40) carry equal weight as primary identity signals.
+2. Supporting Attributes Cannot Merge Alone: Name (+10), City (+5), and Skills (+5) provide supporting evidence but cannot trigger an automatic merge without at least one primary identifier matching.
+3. Hybrid Rule Engine: A 100-point confidence score works alongside strict decision rules to prevent invalid merges (e.g. separate individuals sharing the name "Arjun Mehta").
+4. Preserve Conflicts: When two records merge but have conflicting values (like alternate emails or phones), both values are saved in conflict tracking tables rather than overwritten.
 
 ---
 
 ## 2. 100-Point Evidence Scoring Model
 
-| Attribute | Matching Condition | Weight / Points |
+| Attribute | Matching Condition | Points |
 | :--- | :--- | :---: |
-| **Normalized Email** | Exact match on `email_normalized` | **+40** |
-| **Normalized Phone** | Exact match on 10-digit `phone_normalized` | **+40** |
-| **Normalized Name** | Exact match or verified initials/abbreviation | **+10** |
-| **Normalized City** | Exact match on canonical city name | **+5** |
-| **Overlapping Skills** | $\ge 1$ common skill in normalized list | **+5** |
-| **Maximum Score** | | **100** |
+| Email | Exact match on normalized email | +40 |
+| Phone | Exact match on 10-digit phone | +40 |
+| Name | Exact match or matching initials | +10 |
+| City | Exact match on canonical city | +5 |
+| Skills | At least 1 overlapping skill | +5 |
+| Maximum Score | | 100 |
 
 ---
 
-## 3. Confidence Level Classifications
+## 3. Confidence Categories
 
-- **🟢 90–100 — HIGH CONFIDENCE (AUTO MERGE)**: Full agreement on primary identifiers and supporting attributes. High-certainty automatic merge.
-- **🟢 80–89 — STRONG MATCH (AUTO MERGE)**: Both primary identifiers (Email + Phone) match exactly (+80), even if secondary attributes differ. Automatic merge.
-- **🟡 40–79 — POSSIBLE MATCH (REVIEW / MANUAL FLAG)**: Single primary identifier matches alongside supporting attributes, OR primary identifier conflict exists. System flags record pair for review rather than silent auto-merging.
-- **🔴 0–39 — NO MATCH (SEPARATE INDIVIDUALS)**: Insufficient evidence. Records are maintained as separate individual entities in the unified database.
+- 90–100 — High Confidence (Auto Merge): Full agreement on primary identifiers and supporting fields.
+- 80–89 — Strong Match (Auto Merge): Both primary identifiers (Email and Phone) match (+80), even if secondary fields differ.
+- 40–79 — Possible Match (Review / Flagged): Single primary identifier matches alongside supporting fields, or primary identifier conflict exists. System flags record pair for review.
+- 0–39 — No Match (Separate Profiles): Insufficient evidence. Records remain separate individuals.
 
 ---
 
-## 4. Hard Matching & Decision Rules
+## 4. Hard Decision Rules
 
-### Case 1: Email + Phone Both Match ($\ge 80$ Points)
-- **Condition**: `Email` matches AND `Phone` matches.
-- **Decision**: 🟢 **AUTO MERGE** (`HIGH_CONFIDENCE_MATCH` / `STRONG_MATCH`).
-- **Example**: `R. Verma` (email: `rohit.verma13@mailtest.example.org`, phone: `9000000294`) matches `Rohit Verma` (same email and phone).
+### Case 1: Email and Phone Both Match (80+ Points)
+- Condition: Email matches AND Phone matches.
+- Decision: Auto Merge (High Confidence).
+- Example: `R. Verma` (rohit.verma13@mailtest.example.org, 9000000294) matches `Rohit Verma` (same email and phone).
 
-### Case 2: Email Matches, Phone Differs / Conflict (50–79 Points)
-- **Condition**: `Email` matches, but `Phone` is different.
-- **Decision**: 🟡 **REVIEW / CONDITIONAL MERGE** (`EMAIL_MATCH_PHONE_CONFLICT`).
-- **Action**: Merge identity under primary email, but record alternate phone in `alternate_phones` array and flag `PHONE_CONFLICT`.
+### Case 2: Email Matches, Phone Conflicts (50–79 Points)
+- Condition: Email matches, but Phone is different.
+- Decision: Merge with Phone Conflict flag.
+- Action: Merge profile under primary email, but record alternate phone in conflict log.
 
-### Case 3: Phone Matches, Email Differs / Conflict (50–79 Points)
-- **Condition**: `Phone` matches, but `Email` is different.
-- **Decision**: 🟡 **REVIEW / CONDITIONAL MERGE** (`PHONE_MATCH_EMAIL_CONFLICT`).
-- **Example**: `Nikhil Chopra` in Naukri 1 (`alt.nikhil.chopra70@example.com`, phone `09000000103`) vs Naukri 2 (`nikhil.chopra70@example.com`, phone `09000000103`).
-- **Action**: Merge identity under primary phone `9000000103`, store alternate email in `alternate_emails`, and flag `EMAIL_CONFLICT`.
+### Case 3: Phone Matches, Email Conflicts (50–79 Points)
+- Condition: Phone matches, but Email is different.
+- Decision: Merge with Email Conflict flag.
+- Example: `Nikhil Chopra` in Naukri 1 (alt.nikhil.chopra70@example.com, 9000000103) vs Naukri 2 (nikhil.chopra70@example.com, 9000000103).
+- Action: Merge profile under phone 9000000103, store alternate email in conflict log.
 
-### Case 4: Same Name + Different Email + Different Phone ($\le 20$ Points)
-- **Condition**: Name matches, but Email AND Phone are completely different.
-- **Decision**: 🔴 **SEPARATE INDIVIDUALS** (`NAME_ONLY_MATCH`).
-- **Reason**: Shared names (e.g. multiple "Arjun Mehta" individuals) do not imply identity. Must remain distinct person records.
+### Case 4: Same Name, Different Email and Phone (20 Points or Less)
+- Condition: Name matches, but Email and Phone are completely different.
+- Decision: Keep Separate.
+- Reason: Shared names (e.g. multiple "Arjun Mehta" individuals) do not mean identity. Must remain distinct person records.
 
-### Case 5: Same City + Similar Skills Only ($\le 10$ Points)
-- **Condition**: City and Skills match, but primary identifiers differ or are missing.
-- **Decision**: 🔴 **SEPARATE INDIVIDUALS** (`NO_MATCH`).
+### Case 5: Same City and Skills Only (10 Points or Less)
+- Condition: City and Skills match, but primary identifiers differ.
+- Decision: Keep Separate.
 
 ### Case 6: Phone Matches, Email Missing (50–79 Points)
-- **Condition**: Phone matches, Email is present in only one record.
-- **Decision**: 🟡 **REVIEW / MERGE** (`PHONE_MATCH_EMAIL_MISSING`).
+- Condition: Phone matches, Email is present in only one record.
+- Decision: Merge profile.
 
 ### Case 7: Email Matches, Phone Missing (50–79 Points)
-- **Condition**: Email matches, Phone is present in only one record.
-- **Decision**: 🟡 **REVIEW / MERGE** (`EMAIL_MATCH_PHONE_MISSING`).
+- Condition: Email matches, Phone is present in only one record.
+- Decision: Merge profile.
 
-### Case 8: Both Email & Phone Missing ($\le 20$ Points)
-- **Condition**: Neither primary identifier is available.
-- **Decision**: 🔴 **SEPARATE INDIVIDUALS** (`INSUFFICIENT_IDENTITY_DATA`). Never merge based on name/city alone.
+### Case 8: Both Email and Phone Missing (20 Points or Less)
+- Condition: Neither primary identifier is available.
+- Decision: Keep Separate. Never merge based on name or city alone.
 
 ---
 
-## 5. Comprehensive Decision Matrix
+## 5. Decision Matrix
 
-| Normalized Email | Normalized Phone | Normalized Name | Score Range | Final Decision | Flag / Category |
+| Email | Phone | Name | Score Range | Decision | Flag |
 | :--- | :--- | :--- | :---: | :--- | :--- |
-| Same | Same | Same / Similar | 90–100 | 🟢 **AUTO MERGE** | `HIGH_CONFIDENCE_MATCH` |
-| Same | Same | Different | 80–89 | 🟢 **AUTO MERGE** | `STRONG_MATCH_NAME_DIFF` |
-| Same | Different | Same / Similar | 50–79 | 🟡 **REVIEW / MERGE** | `EMAIL_MATCH_PHONE_CONFLICT` |
-| Different | Same | Same / Similar | 50–79 | 🟡 **REVIEW / MERGE** | `PHONE_MATCH_EMAIL_CONFLICT` |
-| Same | Missing | Same / Similar | 50–79 | 🟡 **REVIEW / MERGE** | `EMAIL_MATCH_PHONE_MISSING` |
-| Missing | Same | Same / Similar | 50–79 | 🟡 **REVIEW / MERGE** | `PHONE_MATCH_EMAIL_MISSING` |
-| Different | Different | Same | 10–20 | 🔴 **SEPARATE** | `NAME_ONLY_MATCH` |
-| Different | Different | Different | 0–10 | 🔴 **SEPARATE** | `NO_MATCH` |
-| Missing | Missing | Same | 10–20 | 🔴 **SEPARATE** | `INSUFFICIENT_IDENTITY_DATA` |
+| Same | Same | Same / Similar | 90–100 | Auto Merge | High Confidence Match |
+| Same | Same | Different | 80–89 | Auto Merge | Strong Match Name Diff |
+| Same | Different | Same / Similar | 50–79 | Review / Merge | Email Match Phone Conflict |
+| Different | Same | Same / Similar | 50–79 | Review / Merge | Phone Match Email Conflict |
+| Same | Missing | Same / Similar | 50–79 | Review / Merge | Email Match Phone Missing |
+| Missing | Same | Same / Similar | 50–79 | Review / Merge | Phone Match Email Missing |
+| Different | Different | Same | 10–20 | Keep Separate | Name Only Match |
+| Different | Different | Different | 0–10 | Keep Separate | No Match |
+| Missing | Missing | Same | 10–20 | Keep Separate | Insufficient Identity Data |
 
 ---
 
-## 6. Conflict Flagging & Provenance Preservation
+## 6. Conflict Tracking & Provenance
 
-Every consolidated Person profile maintains a structured record of its source records, match rationale, confidence score, and identity conflicts:
+Every unified Person profile keeps a structured record of its source records and any identity conflicts:
 
 ```json
 {
@@ -115,11 +115,11 @@ Every consolidated Person profile maintains a structured record of its source re
 }
 ```
 
-For identity conflict cases (e.g. Nikhil Chopra):
+For identity conflicts (e.g. Nikhil Chopra):
 
 ```json
 {
-  "person_id": "PER_027",
+  "person_id": "PER_026",
   "canonical_name": "Nikhil Chopra",
   "canonical_email": "nikhil.chopra70@example.com",
   "canonical_phone": "9000000103",
@@ -138,7 +138,7 @@ For identity conflict cases (e.g. Nikhil Chopra):
 
 ---
 
-## 7. Resolution Architecture & Pipeline Flow
+## 7. System Architecture & Pipeline Flow
 
 ```text
                3 Cleaned CSV Datasets (Naukri, Gig Workers, CBNexus)
@@ -151,19 +151,19 @@ For identity conflict cases (e.g. Nikhil Chopra):
                     Pairwise Candidate Feature Comparison
                                        │
                                        ▼
-                     Calculate 100-Point Evidence Score
-                         (Email +40, Phone +40, Name +10, City +5, Skills +5)
+                      Calculate 100-Point Evidence Score
+                          (Email +40, Phone +40, Name +10, City +5, Skills +5)
                                        │
                                        ▼
                          Apply Hard Decision Matrix Rules
                                        │
              ┌─────────────────────────┼─────────────────────────┐
              ▼                         ▼                         ▼
-          Score ≥80                 40–79                      Score <40
+          Score >= 80               40–79                     Score < 40
              │                         │                         │
              ▼                         ▼                         ▼
-      🟢 AUTO MERGE           🟡 MERGE WITH FLAGS          🔴 KEEP SEPARATE
-   (HIGH/STRONG MATCH)     (PHONE/EMAIL CONFLICT)            (NO MATCH)
+        AUTO MERGE             MERGE WITH FLAGS            KEEP SEPARATE
+     (High Confidence)      (Phone/Email Conflict)          (No Match)
              │                         │                         │
              └─────────────────────────┼─────────────────────────┘
                                        ▼
